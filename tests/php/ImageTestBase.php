@@ -19,6 +19,7 @@ use SilverStripe\Core\Convert;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Dev\SapphireTest;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionProperty;
 
 /**
  * ImageTest is abstract and should be overridden with manipulator-specific subtests
@@ -414,6 +415,26 @@ abstract class ImageTestBase extends SapphireTest
         $this->assertTrue($cache->has($customKey));
     }
 
+    /**
+     * Reading dimensions on a cold cache must not keep the decoded image in memory
+     */
+    public function testDimensionCacheMissUnloadsResource()
+    {
+        /** @var Image $image */
+        $image = $this->objFromFixture(Image::class, 'imageWithoutTitle');
+        /** @var InterventionBackend $backend */
+        $backend = $image->getImageBackend();
+        $backend->getCache()->clear();
+
+        $this->assertGreaterThan(0, $backend->getWidth());
+        $this->assertGreaterThan(0, $backend->getHeight());
+
+        $property = new ReflectionProperty(InterventionBackend::class, 'image');
+        $this->assertNull($property->getValue($backend));
+        // Dimensions are now cached, and the resource can still be reloaded on demand
+        $this->assertNotNull($backend->getImageResource());
+    }
+
     public function testVariantParts()
     {
         /** @var Image $image */
@@ -557,6 +578,44 @@ abstract class ImageTestBase extends SapphireTest
         };
         $image->setImageBackend($mockBackend);
         $this->assertEquals(99999, $image->getWidth());
+    }
+
+    public function testSetFromMethodsResetImageBackend(): void
+    {
+        $sourcePath = __DIR__ . '/ImageTest/landscape-to-portrait.jpg';
+
+        // Test setFromString() when the backend's image resource is already loaded
+        // (e.g. ImageEditor renders from getImageBackend()->getImageResource() then replaces the file)
+        $image = $this->objFromFixture(Image::class, 'imageWithTitle');
+        $this->assertSame(300, $image->getWidth());
+        $this->assertSame(300, $image->getHeight());
+        $this->assertNotNull($image->getImageBackend()->getImageResource());
+        $image->setFromString(file_get_contents($sourcePath), $image->getFilename());
+        $this->assertSame(450, $image->getWidth());
+        $this->assertSame(600, $image->getHeight());
+
+        // Test setFromLocalFile()
+        $image = $this->objFromFixture(Image::class, 'imageWithoutTitle');
+        $this->assertSame(300, $image->getWidth());
+        $this->assertNotNull($image->getImageBackend()->getImageResource());
+        $image->setFromLocalFile($sourcePath, $image->getFilename());
+        $this->assertSame(450, $image->getWidth());
+        $this->assertSame(600, $image->getHeight());
+
+        // Test setFromStream()
+        $image = $this->objFromFixture(Image::class, 'imageWithoutTitleContainingDots');
+        $this->assertSame(300, $image->getWidth());
+        $this->assertNotNull($image->getImageBackend()->getImageResource());
+        $stream = fopen($sourcePath, 'rb');
+        try {
+            $image->setFromStream($stream, $image->getFilename());
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+        $this->assertSame(450, $image->getWidth());
+        $this->assertSame(600, $image->getHeight());
     }
 
     /**

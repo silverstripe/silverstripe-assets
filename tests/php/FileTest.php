@@ -351,6 +351,30 @@ class FileTest extends SapphireTest
         $file->write();
     }
 
+    public function testRenameViaTitleFallbackWithInvalidExtensionDoesntChangeFilesystem()
+    {
+        Config::modify()->set(File::class, 'allowed_extensions', ['txt']);
+        /** @var File $file */
+        $file = $this->objFromFixture(File::class, 'asdf');
+        $hash = $file->File->Hash;
+        // An empty Name makes onBeforeWrite() resolve the name from the Title, smuggling the
+        // disallowed extension past File::validate(), which only sees the empty Name.
+        $file->Name = 0;
+        $file->Title = 'FileTest.php';
+        $thrown = false;
+        try {
+            $file->write();
+        } catch (ValidationException $e) {
+            $thrown = true;
+        }
+        $this->assertTrue($thrown);
+        $this->assertFalse($this->getAssetStore()->exists('FileTest.php', $hash));
+        $this->assertTrue($this->getAssetStore()->exists('FileTest.txt', $hash));
+        $persisted = File::get()->byID($file->ID);
+        $this->assertEquals('FileTest.txt', $persisted->Name);
+        $this->assertEquals('FileTest.txt', $persisted->getFilename());
+    }
+
     public function testGetURL()
     {
         /** @var File $rootfile */
@@ -1301,6 +1325,26 @@ class FileTest extends SapphireTest
             $this->assertStringEndsWith('/assets/FileTest/animated__FitMaxWzkzMCwzMzZd.gif', $previewLink);
         } else {
             $this->assertStringContainsString('/_resources/vendor/silverstripe/framework/client/images/app_icons/generic_92.png', $previewLink);
+        }
+    }
+
+    public function testCollateDescendantsDoesNotEvaluateCondition()
+    {
+        $folder = $this->objFromFixture(Folder::class, 'subfolder');
+
+        $marker = TEMP_PATH . '/file-collate-descendants-rce.txt';
+        if (file_exists($marker)) {
+            unlink($marker);
+        }
+        // Mirrors an injected template method-call argument: a string that only causes harm if eval()'d as PHP.
+        $condition = "file_put_contents('" . $marker . "', 'pwned') !== false";
+        $collator = [];
+        $folder->collateDescendants($condition, $collator);
+
+        $this->assertFileDoesNotExist($marker);
+        $this->assertNotEmpty($collator);
+        if (file_exists($marker)) {
+            unlink($marker);
         }
     }
 }

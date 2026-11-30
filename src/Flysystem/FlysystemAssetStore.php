@@ -20,6 +20,7 @@ use SilverStripe\Control\Controller;
 use SilverStripe\Control\Director;
 use SilverStripe\Control\HTTPResponse;
 use SilverStripe\Control\HTTPStreamResponse;
+use SilverStripe\Control\Session;
 use SilverStripe\Core\Config\Configurable;
 use SilverStripe\Core\Extensible;
 use SilverStripe\Core\Flushable;
@@ -115,7 +116,30 @@ class FlysystemAssetStore implements AssetStore, AssetStoreRouter, Flushable
      * @var array
      */
     private static $file_response_headers = [
-        'Cache-Control' => 'private'
+        'Cache-Control' => 'private',
+        'X-Content-Type-Options' => 'nosniff',
+        'Content-Security-Policy' => "default-src 'none'; sandbox",
+    ];
+
+    /**
+     * MIME types which may be rendered inline in the browser. Anything else is served with a
+     * "Content-Disposition: attachment" header. Entries ending in "/*" match a whole type group.
+     * Compared case-insensitively and ignoring any MIME parameters (e.g. "; charset=utf-8").
+     */
+    private static array $inline_content_types = [
+        'image/*',
+        'audio/*',
+        'video/*',
+        'application/pdf',
+        'text/plain',
+    ];
+
+    /**
+     * MIME types which must never be rendered inline, even when they match an entry in
+     * $inline_content_types - image/svg+xml matches "image/*" but can carry an inline <script>.
+     */
+    private static array $forbidden_inline_content_types = [
+        'image/svg+xml',
     ];
 
     /**
@@ -878,7 +902,10 @@ class FlysystemAssetStore implements AssetStore, AssetStoreRouter, Flushable
 
         $fileID = $this->getFileID($filename, $hash);
 
-        $session = Controller::curr()->getRequest()->getSession();
+        $session = $this->getGrantSession();
+        if (!$session) {
+            return;
+        }
         $granted = $session->get(FlysystemAssetStore::GRANTS_SESSION) ?: [];
         $granted[$fileID] = true;
         $session->set(FlysystemAssetStore::GRANTS_SESSION, $granted);
@@ -891,7 +918,10 @@ class FlysystemAssetStore implements AssetStore, AssetStoreRouter, Flushable
             $fileID = $this->getProtectedResolutionStrategy()->buildFileID(new ParsedFileID($filename, $hash));
         }
 
-        $session = Controller::curr()->getRequest()->getSession();
+        $session = $this->getGrantSession();
+        if (!$session) {
+            return;
+        }
         $granted = $session->get(FlysystemAssetStore::GRANTS_SESSION) ?: [];
         unset($granted[$fileID]);
         if ($granted) {
@@ -917,6 +947,19 @@ class FlysystemAssetStore implements AssetStore, AssetStoreRouter, Flushable
     }
 
     /**
+     * Get the session that holds file grants, or null when there is no current controller
+     * or its request has no session, such as in a command-line process
+     */
+    private function getGrantSession(): ?Session
+    {
+        $request = Controller::curr()?->getRequest();
+        if (!$request || !$request->hasSession()) {
+            return null;
+        }
+        return $request->getSession();
+    }
+
+    /**
      * Determine if a grant exists for the given FileID
      *
      * @param string|ParsedFileID $fileID
@@ -930,8 +973,7 @@ class FlysystemAssetStore implements AssetStore, AssetStoreRouter, Flushable
 
         // Make sure our File ID got understood
         if ($parsedFileID && $originalID = $parsedFileID->getFileID()) {
-            $session = Controller::curr()->getRequest()->getSession();
-            $granted = $session->get(FlysystemAssetStore::GRANTS_SESSION) ?: [];
+            $granted = $this->getGrantSession()?->get(FlysystemAssetStore::GRANTS_SESSION) ?: [];
             if (!empty($granted[$originalID])) {
                 return true;
             }
@@ -1375,7 +1417,41 @@ class FlysystemAssetStore implements AssetStore, AssetStoreRouter, Flushable
         foreach ($headers as $header => $value) {
             $response->addHeader($header, $value);
         }
+
+        // No filename directive: current browsers honour a bare "attachment" for XML types,
+        // but older ones may render them inline unless given a non-XML filename extension.
+        $response->addHeader('Content-Disposition', $this->isInlineMime($mime) ? 'inline' : 'attachment');
+
         return $response;
+    }
+
+    /**
+     * Determine whether a detected MIME type may be rendered inline rather than downloaded.
+     * Unrecognised and empty types fail closed.
+     */
+    private function isInlineMime(string $mime): bool
+    {
+        // Strip any MIME parameters (e.g. "; charset=utf-8") and normalise case
+        $baseMime = strtolower(trim(explode(';', $mime)[0]));
+        if (!$baseMime) {
+            return false;
+        }
+        foreach ($this->config()->get('forbidden_inline_content_types') ?? [] as $forbidden) {
+            if ($baseMime === strtolower($forbidden)) {
+                return false;
+            }
+        }
+        foreach ($this->config()->get('inline_content_types') ?? [] as $allowed) {
+            $allowed = strtolower($allowed);
+            if (str_ends_with($allowed, '/*')) {
+                if (str_starts_with($baseMime, substr($allowed, 0, -1))) {
+                    return true;
+                }
+            } elseif ($baseMime === $allowed) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

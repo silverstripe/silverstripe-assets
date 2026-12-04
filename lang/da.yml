@@ -11,6 +11,7 @@ da:
     GzType: 'GZIP komprimeret fil'
     HtmlType: 'HTML fil'
     INVALIDEXTENSION_SHORT: 'Endelse ikke tilladt'
+    INVALIDEXTENSION_SHORT_EXT: "Filendelsen '{extension}' er ikke tilladt"
     IcoType: 'Ikon billedefil'
     JpgType: 'JPEG billede - god til fotos'
     JsType: 'Javascript fil'
@@ -20,6 +21,7 @@ da:
     MpgType: 'MPEG video fil'
     NOFILESIZE: 'Filstørrelse er nul bytes.'
     NOVALIDUPLOAD: 'Filen er ikke gyldig til upload'
+    PARTIALUPLOAD: 'Filen blev ikke uploadet, prøv venligst igen'
     PATH: Sti
     PLURALNAME: Filer
     PLURALS:
@@ -33,7 +35,19 @@ da:
     WavType: 'WAV lyd fil'
     XlsType: 'Excel regneark'
     ZipType: 'ZIP komprimeret fil'
+    belongs_to_SubmittedFileField: 'Felt til indsendt fil'
+    db_CanEditType: 'Kan redigere typen'
+    db_CanViewType: 'Kan se typen'
     db_File: Fil
+    db_FileContentCache: 'Cache for filindhold'
+    db_IsFolder: 'Er en mappe?'
+    db_Name: Navn
+    db_ShowInSearch: 'Vis i søgninger'
+    db_Title: Titel
+    db_UserFormUpload: Upload
+    has_one_Company: Virksomhed
+    has_one_Owner: Ejer
+    has_one_TestPage: Testpage
   SilverStripe\Assets\Folder:
     PLURALNAME: Mapper
     PLURALS:
@@ -46,3 +60,7 @@ da:
       one: 'Et billede'
       other: '{count} billeder'
     SINGULARNAME: Billede
+  SilverStripe\Assets\ShortCodesImageShortcodeProvider:
+    IMAGENOTFOUND: 'Billedet blev ikke fundet'
+  SilverStripe\Assets\Shortcodes\ImageShortcodeProvider:
+    IMAGENOTFOUND: 'Billedet blev ikke fundet'

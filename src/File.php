@@ -26,6 +26,7 @@ use SilverStripe\ORM\CMSPreviewable;
 use SilverStripe\ORM\DataObject;
 use SilverStripe\ORM\HasManyList;
 use SilverStripe\ORM\Hierarchy\Hierarchy;
+use SilverStripe\Core\Validation\ValidationException;
 use SilverStripe\Core\Validation\ValidationResult;
 use SilverStripe\Security\InheritedPermissions;
 use SilverStripe\Security\InheritedPermissionsExtension;
@@ -883,6 +884,14 @@ class File extends DataObject implements AssetContainer, Thumbnail, CMSPreviewab
             return false;
         }
 
+        // File::validate() runs against Name before onBeforeWrite() resolves the final name (Title
+        // fallback), so re-validate the resolved path here to keep a disallowed extension off disk.
+        $result = ValidationResult::create();
+        $this->File->validateFilename($result, $pathAfter);
+        if (!$result->isValid()) {
+            throw new ValidationException($result);
+        }
+
         // Copy record to new location and point DB fields to updated Filename,
         // respecting back end conflict resolution
         $expectedPath = $pathAfter;
@@ -898,21 +907,17 @@ class File extends DataObject implements AssetContainer, Thumbnail, CMSPreviewab
     }
 
     /**
-     * Collate selected descendants of this page.
-     * $condition will be evaluated on each descendant, and if it is succeeds, that item will be added
-     * to the $collator array.
+     * Collate all descendants of this file into the $collator array.
      *
-     * @param string $condition The PHP condition to be evaluated.  The page will be called $item
-     * @param array $collator An array, passed by reference, to collect all of the matching descendants.
+     * @param string $condition @deprecated - this parameter is unused and will be removed in a future major release
+     * @param array $collator An array, passed by reference, to collect all of the descendants.
      * @return true|null
      */
     public function collateDescendants($condition, &$collator)
     {
         if ($children = $this->Children()) {
             foreach ($children as $item) {
-                if (!$condition || eval("return $condition;")) {
-                    $collator[] = $item;
-                }
+                $collator[] = $item;
                 $item->collateDescendants($condition, $collator);
             }
             return true;
@@ -1281,6 +1286,7 @@ class File extends DataObject implements AssetContainer, Thumbnail, CMSPreviewab
         // Update File record to name of the uploaded asset
         if ($result) {
             $this->setFilename($result['Filename']);
+            $this->imageBackend = null;
         }
         return $result;
     }
@@ -1292,6 +1298,7 @@ class File extends DataObject implements AssetContainer, Thumbnail, CMSPreviewab
         // Update File record to name of the uploaded asset
         if ($result) {
             $this->setFilename($result['Filename']);
+            $this->imageBackend = null;
         }
         return $result;
     }
@@ -1303,6 +1310,7 @@ class File extends DataObject implements AssetContainer, Thumbnail, CMSPreviewab
         // Update File record to name of the uploaded asset
         if ($result) {
             $this->setFilename($result['Filename']);
+            $this->imageBackend = null;
         }
         return $result;
     }

@@ -7,6 +7,7 @@ use SilverStripe\Assets\Storage\DBFile;
 use SilverStripe\Core\Convert;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\ORM\DataObject;
+use SilverStripe\ORM\DB;
 use SilverStripe\Versioned\Versioned;
 use SilverStripe\Security\Member;
 use SilverStripe\Core\Extension;
@@ -46,6 +47,18 @@ class AssetControlExtension extends Extension
     private static $keep_archived_assets = false;
 
     /**
+     * Lock the record before a stage row is deleted inside a transaction
+     */
+    protected function onBeforeDelete()
+    {
+        if (!$this->hasAssets() || DB::get_conn()->transactionDepth() === 0) {
+            return;
+        }
+        // A publish locks the draft row before the live row, so lock in the same order or the two can deadlock
+        $this->runWithRecordLock(fn () => null, true);
+    }
+
+    /**
      * Ensure that deletes records remove their underlying file assets, without affecting
      * other staged records.
      */
@@ -55,17 +68,19 @@ class AssetControlExtension extends Extension
             return;
         }
 
-        // Prepare blank manipulation
-        $manipulations = new AssetManipulationList();
+        $this->runWithRecordLock(function () {
+            // Prepare blank manipulation
+            $manipulations = new AssetManipulationList();
 
-        // Add all assets for deletion
-        $this->addAssetsFromRecord($manipulations, $this->owner, AssetManipulationList::STATE_DELETED);
+            // Add all assets for deletion
+            $this->addAssetsFromRecord($manipulations, $this->owner, AssetManipulationList::STATE_DELETED);
 
-        // Whitelist assets that exist in other stages
-        $this->addAssetsFromOtherStages($manipulations);
+            // Whitelist assets that exist in other stages
+            $this->addAssetsFromOtherStages($manipulations);
 
-        // Apply visibility rules based on the final manipulation
-        $this->processManipulation($manipulations);
+            // Apply visibility rules based on the final manipulation
+            $this->processManipulation($manipulations);
+        }, true);
     }
 
     /**
@@ -78,26 +93,28 @@ class AssetControlExtension extends Extension
             return;
         }
 
-        // Prepare blank manipulation
-        $manipulations = new AssetManipulationList();
+        $this->runWithRecordLock(function () {
+            // Prepare blank manipulation
+            $manipulations = new AssetManipulationList();
 
-        // Mark overwritten object as deleted
-        if ($this->owner->isInDB()) {
-            $priorRecord = DataObject::get(get_class($this->owner))->byID($this->owner->ID);
-            if ($priorRecord) {
-                $this->addAssetsFromRecord($manipulations, $priorRecord, AssetManipulationList::STATE_DELETED);
+            // Mark overwritten object as deleted
+            if ($this->owner->isInDB()) {
+                $priorRecord = DataObject::get(get_class($this->owner))->byID($this->owner->ID);
+                if ($priorRecord) {
+                    $this->addAssetsFromRecord($manipulations, $priorRecord, AssetManipulationList::STATE_DELETED);
+                }
             }
-        }
 
-        // Add assets from new record with the correct visibility rules
-        $state = $this->getRecordState($this->owner);
-        $this->addAssetsFromRecord($manipulations, $this->owner, $state);
+            // Add assets from new record with the correct visibility rules
+            $state = $this->getRecordState($this->owner);
+            $this->addAssetsFromRecord($manipulations, $this->owner, $state);
 
-        // Whitelist assets that exist in other stages
-        $this->addAssetsFromOtherStages($manipulations);
+            // Whitelist assets that exist in other stages
+            $this->addAssetsFromOtherStages($manipulations);
 
-        // Apply visibility rules based on the final manipulation
-        $this->processManipulation($manipulations);
+            // Apply visibility rules based on the final manipulation
+            $this->processManipulation($manipulations);
+        });
     }
 
     /**
@@ -352,5 +369,42 @@ class AssetControlExtension extends Extension
     protected function getAssetStore()
     {
         return Injector::inst()->get(AssetStore::class);
+    }
+
+    /**
+     * Run the callback while holding a row lock on the record, so a concurrent change to the same
+     * record waits until its files are in the store that matches the committed state
+     */
+    private function runWithRecordLock(callable $callback, bool $skipMissingRow = false): void
+    {
+        $owner = $this->getOwner();
+        $conn = DB::get_conn();
+        // SQLite and other databases do not support SELECT ... FOR UPDATE
+        if (!$owner->isInDB() || !in_array($conn->getDatabaseServer(), ['mysql', 'pgsql'], true)) {
+            $callback();
+            return;
+        }
+        // Raw SQL is not rewritten per stage, so this is the draft row, which a publish also updates first
+        $table = $owner->baseTable();
+        $idColumn = Convert::symbol2sql($table . '.ID');
+        $tableName = Convert::symbol2sql($table);
+        // FOR UPDATE on a missing row takes a gap lock that blocks inserts; check before withTransaction() so the
+        // read snapshot of the callback is not taken before the lock wait
+        $sql = "SELECT {$idColumn} FROM {$tableName} WHERE {$idColumn} = ?";
+        if ($skipMissingRow && !DB::prepared_query($sql, [$owner->ID])->value()) {
+            $callback();
+            return;
+        }
+        $lockAndRun = function () use ($owner, $callback, $sql) {
+            // A write then updates this same row anyway, so for writes the lock only comes earlier, it is not new
+            DB::prepared_query("{$sql} FOR UPDATE", [$owner->ID]);
+            $callback();
+        };
+        // An open transaction holds the row lock until it ends, so the lock covers its later file moves too
+        if ($conn->transactionDepth() > 0) {
+            $lockAndRun();
+        } else {
+            $conn->withTransaction($lockAndRun);
+        }
     }
 }

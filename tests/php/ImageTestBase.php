@@ -435,12 +435,24 @@ abstract class ImageTestBase extends SapphireTest
         $this->assertNotNull($backend->getImageResource());
     }
 
-    public function testVariantParts()
+    public static function provideVariantParts(): array
+    {
+        return [
+            'Pad' => ['Pad', [331, 313, '222222', 0]],
+            'Fit' => ['Fit', [100, 200]],
+            'FitMax' => ['FitMax', [100, 200]],
+            'Fill' => ['Fill', [100, 200]],
+            'FillMax' => ['FillMax', [100, 200]],
+            'ScaleWidth' => ['ScaleWidth', [100]],
+            'ScaleMaxWidth' => ['ScaleMaxWidth', [100]],
+        ];
+    }
+
+    #[DataProvider('provideVariantParts')]
+    public function testVariantParts(string $format, array $args)
     {
         /** @var Image $image */
         $image = singleton(Image::class);
-        $format = 'Pad';
-        $args = [331, 313, '222222', 0];
         $name = $image->variantName($format, ...$args);
         $this->assertEquals(
             array_merge([$format], $args),

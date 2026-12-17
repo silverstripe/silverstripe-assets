@@ -1072,6 +1072,8 @@ trait ImageManipulation
     {
         $allowedVariantTypes = array_map('preg_quote', singleton(Image::class)->allMethodNames() ?? []);
         $allowedVariantTypes[] = preg_quote(AbstractFileIDHelper::EXTENSION_REWRITE_VARIANT);
+        // Try longer names first, so that e.g. "FitMax" isn't matched as "Fit" with "Max" left in the arguments
+        usort($allowedVariantTypes, fn ($a, $b) => strlen($b) <=> strlen($a));
 
         // Regex needs to be case insensitive since allMethodNames() is all lowercased
         $regex = '#^(?<format>(' . implode('|', $allowedVariantTypes) . '))(?<encodedargs>(.*))#i';
